@@ -125,26 +125,26 @@
     const OBJECT_LNG = null;
     // ▲▲▲ ----------------------------------------------------------------------- ▲▲▲
 
-    // 설정
+    // 설정 제일중요!!!!!!!
     const cfg = {
-      modelFile: "./model.glb",
-      imageFile: "./background.jpg",
-      videoFile: "./background.mp4",
+      modelFile: "./model.glb",  // 모델 변경시 여기!
+      imageFile: "./background.jpg", // 이미지 변경시 여기!
+      videoFile: "./background.mp4", // 영상 변경시 여기!!!
 
       modelSize: 1.0,       // 모델의 가장 긴 변을 이 길이(m)로 자동 맞춤 (마커 버전과 같은 방식)
-      eyeHeight: 1.4,       // 폰을 든 높이(m). 이만큼 아래를 "바닥"으로 가정
-      lift: 0.8,            // 바닥에서 오브젝트를 띄우는 높이(m). 0 이면 바닥에 닿음
+      eyeHeight: 1.4,       // 폰을 든 높이(m) 사람의 시선값!!! 
+      lift: 0.8,            // 바닥에서 오브젝트를 띄우는 높이(m). 0 이면 바닥에 닿는다!!! 피하자!!!
 
       panelWidth: 1.0,      // 이미지/영상 가로 길이(m)
       panelGap: 0.15,       // 영상과 이미지 사이 간격(m)
       panelOffset: 1.2,     // 오브젝트(모델)와 같이 있을 때, 오브젝트 기준 우측으로 떨어지는 거리(m)
 
-      loadRadius: 40,       // 이 거리(m) 안이면 glb/이미지 불러오기
-      unloadRadius: 55,     // 이 거리(m) 밖이면 제거 (깜빡임 방지 여유)
+      loadRadius: 30,       // 이 거리(m) 안이면 glb/이미지 불러오기
+      unloadRadius: 50,     // 이 거리(m) 밖이면 제거 (깜빡임 방지 여유)
       videoRadius: 15,      // 이 거리(m) 안의 가장 가까운 오브젝트 1개만 영상 재생
 
       gpsMinAccuracy: 30,   // 오차가 이 값(m)보다 큰 GPS 값은 무시
-      gpsMinDistance: 2     // 이 거리(m) 미만 이동은 위치 갱신 안 함
+      gpsMinDistance: 2     // 거리(m) 미만 이동은 위치 갱신 안 함
     };
 
     let app = null;
@@ -195,7 +195,7 @@
       });
     }
 
-    // 상단 상태 표시 (한 줄)
+    // 상단 상태 표시
     function renderStatus() {
       const parts = [];
 
@@ -222,7 +222,7 @@
     }
 
 
-    // 영상 (가장 가까운 오브젝트 1개만)
+    // 영상
     function clearVideo() {
       if (videoState.video) {
         videoState.video.pause();
@@ -268,7 +268,7 @@
       videoState.video = video;
 
       video.addEventListener("loadedmetadata", () => {
-        if (videoState.video !== video) return;           // 이미 다른 영상으로 바뀜
+        if (videoState.video !== video) return;           
         if (!video.videoWidth || !video.videoHeight) {
           entry.fail.video = true;
           clearVideo();
@@ -327,7 +327,6 @@
 
       const cur = videoState.id !== null ? active.get(videoState.id) : null;
 
-      // 현재 영상이 유효하면 유지하고, 다른 오브젝트가 3m 이상 더 가까울 때만 교체
       if (cur && cur.o.d <= cfg.videoRadius + 5 && !cur.fail.video) {
         if (best && best !== cur && best.o.d < cur.o.d - 3) startVideo(best);
         return;
@@ -338,9 +337,6 @@
     }
 
 
-    // 오브젝트 (glb + 이미지 패널 + 영상 패널)
-    // 단독이면 지정 위치(x=0), 모델과 같이 있으면 모델 기준 우측(x=panelOffset)
-    // 높이는 가장 아랫면이 lift. 영상이 위, 이미지가 아래(2단)이고, 영상이 없으면 이미지가 그 자리에 옴
     function layoutPanels(e) {
       const base = e.o.lift;
       const x = e.hasModel ? cfg.panelOffset : 0;
@@ -355,24 +351,24 @@
     }
 
     function addEntry(o) {
-      const root = new THREE.Group();      // LocAR 가 GPS 좌표로 위치시키는 대상
-      const content = new THREE.Group();   // 바닥 높이 보정(눈높이만큼 아래)
+      const root = new THREE.Group();      
+      const content = new THREE.Group();   
       content.position.y = -cfg.eyeHeight;
       root.add(content);
 
-      const panels = new THREE.Group();    // 이미지/영상 패널 (사용자 쪽을 바라봄)
+      const panels = new THREE.Group();   
       content.add(panels);
 
       const entry = {
         o, root, content, panels,
         imagePlane: null, imgH: 0,
         videoPlane: null, videoH: 0,
-        hasModel: false,                   // 모델이 불러와지면 true (영상/이미지를 우측으로 옮김)
+        hasModel: false,                   
         disposed: false,
         fail: { model: false, image: false, video: false }
       };
 
-      // GPS 고도는 쓰지 않고(오차가 큼) 높이는 눈높이 기준으로 고정
+
       locar.add(root, o.lng, o.lat, 0);
       active.set(o.id, entry);
 
@@ -395,7 +391,6 @@
             return;
           }
 
-          // 밑면 중심을 원점으로 맞추고, 크기를 modelSize 로 자동 맞춤
           model.position.set(-center.x, -box.min.y, -center.z);
 
           const fit = new THREE.Group();
@@ -404,7 +399,6 @@
           fit.add(model);
           content.add(fit);
 
-          // 모델이 있으면 영상/이미지는 모델 기준 우측으로 이동
           entry.hasModel = true;
           layoutPanels(entry);
         },
@@ -510,13 +504,13 @@
           deviceOrientationOptions: { enabled: true, enablePermissionDialog: true }
         });
 
-        // 조명 (마커 버전과 동일)
+        // 조명
         app.scene.add(new THREE.HemisphereLight(0xffffff, 0x444444, 1.5));
         const directionalLight = new THREE.DirectionalLight(0xffffff, 2);
         directionalLight.position.set(1, 2, 3);
         app.scene.add(directionalLight);
 
-        // 매 프레임: 이미지/영상 패널이 사용자 쪽을 바라보게 회전
+        // 이미지/영상이 사용자 쪽을 바라보게 회전
         app.scene.onBeforeRender = (renderer, scene, camera) => {
           camera.getWorldPosition(camWorld);
           active.forEach((e) => {
@@ -539,7 +533,7 @@
 
         await locar.startGps();
 
-        // 화면 표시용: 필터 전 GPS 오차 (LocAR 는 기준을 통과한 값만 알려주므로 따로 받음)
+        // 필터 전 GPS 오차 (LocAR 는 기준을 통과한 값만 알려주므로 따로 받음)
         navigator.geolocation.watchPosition(
           (pos) => { rawAccuracy = pos.coords.accuracy; renderStatus(); },
           () => {},
@@ -566,11 +560,11 @@
 
     startAR();
 
-    // 실패했을 때 다시 시작 = 페이지를 처음부터 다시 엽니다
+    // 실패했을 때 다시 시작
     startButton.addEventListener("click", () => location.reload());
 
 
-    // 초기화: 카메라와 GPS 를 처음부터 다시 잡습니다 (새로고침과 같음)
+    // 초기화
     document.getElementById("reset").addEventListener("click", () => location.reload());
 
   </script>
