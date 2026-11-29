@@ -1,1 +1,278 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GPS 평균 측정</title>
+<style>
+  body { font-family: -apple-system, "Noto Sans KR", sans-serif; margin: 0; padding: 14px; background: #f4f5f7; color: #222; }
+  h1 { font-size: 18px; margin: 0 0 12px; }
+  .card { background: #fff; border-radius: 10px; padding: 12px; margin-bottom: 12px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  label { display: block; font-size: 13px; margin: 8px 0 3px; color: #555; }
+  input { width: 100%; box-sizing: border-box; padding: 9px; font-size: 16px; border: 1px solid #ccc; border-radius: 6px; }
+  .row { display: flex; gap: 8px; }
+  .row > div { flex: 1; }
+  button { padding: 11px 14px; font-size: 15px; border: 0; border-radius: 8px; background: #2563eb; color: #fff; margin-top: 10px; }
+  button.sub { background: #6b7280; }
+  button.danger { background: #dc2626; padding: 6px 10px; font-size: 12px; margin: 0; }
+  button:disabled { opacity: .5; }
+  .btns { display: flex; gap: 8px; flex-wrap: wrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 12px; }
+  th, td { padding: 4px 3px; border-bottom: 1px solid #eee; text-align: right; }
+  th:first-child, td:first-child { text-align: left; }
+  .ok { color: #16a34a; }
+  .bad { color: #dc2626; }
+  .result { font-size: 14px; line-height: 1.7; }
+  .mono { font-family: ui-monospace, Menlo, monospace; }
+  #status { font-size: 13px; color: #555; margin-top: 8px; min-height: 18px; }
+</style>
+</head>
+<body>
 
+<h1>GPS 평균 측정</h1>
+
+<div class="card">
+  <label>오브젝트 번호</label>
+  <input id="objId" type="number" min="1" value="1" inputmode="numeric">
+  <div class="row">
+    <div><label>목표 유효 측정 횟수</label><input id="count" type="number" min="1" value="10" inputmode="numeric"></div>
+    <div><label>측정 간격(초)</label><input id="interval" type="number" min="0" value="3" inputmode="numeric"></div>
+    <div><label>최대 오차 반경(m)</label><input id="maxAcc" type="number" min="1" step="0.5" value="5" inputmode="decimal"></div>
+  </div>
+  <div class="btns">
+    <button id="startBtn">측정 시작</button>
+    <button id="stopBtn" class="sub" disabled>중지</button>
+  </div>
+  <div id="status"></div>
+</div>
+
+<div class="card">
+  <b>이번 측정</b>
+  <table id="samples">
+    <thead><tr><th>#</th><th>위도</th><th>경도</th><th>오차(m)</th><th>판정</th></tr></thead>
+    <tbody></tbody>
+  </table>
+</div>
+
+<div class="card result" id="resultCard" style="display:none">
+  <b>결과 (유효 측정만)</b>
+  <div id="resultText"></div>
+  <button id="saveBtn">이 값을 오브젝트에 저장</button>
+</div>
+
+<div class="card">
+  <b>저장 목록</b>
+  <table id="saved">
+    <thead><tr><th>번호</th><th>위도(평균)</th><th>경도(평균)</th><th>유효수</th><th>퍼짐(m)</th><th></th></tr></thead>
+    <tbody></tbody>
+  </table>
+  <div class="btns">
+    <button id="copyBtn" class="sub">JSON 복사</button>
+    <button id="downloadBtn" class="sub">JSON 내려받기</button>
+  </div>
+</div>
+
+<script>
+(function () {
+  var STORAGE_KEY = "gps_measure_saved_v1";
+  var $ = function (id) { return document.getElementById(id); };
+
+  var running = false;
+  var stopRequested = false;
+  var valid = [];       // 유효 측정값
+  var lastResult = null; // 마지막 계산 결과
+  var saved = loadSaved();
+
+  function loadSaved() {
+    try {
+      var raw = localStorage.getItem(STORAGE_KEY);
+      return raw ? JSON.parse(raw) : [];
+    } catch (e) { return []; }
+  }
+  function persistSaved() {
+    try { localStorage.setItem(STORAGE_KEY, JSON.stringify(saved)); } catch (e) {}
+  }
+
+  function setStatus(t) { $("status").textContent = t; }
+
+  function getPosition() {
+    return new Promise(function (resolve, reject) {
+      navigator.geolocation.getCurrentPosition(resolve, reject, {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 20000
+      });
+    });
+  }
+  function sleep(ms) { return new Promise(function (r) { setTimeout(r, ms); }); }
+
+  function median(arr) {
+    var a = arr.slice().sort(function (x, y) { return x - y; });
+    var m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  }
+  function mean(arr) {
+    return arr.reduce(function (s, v) { return s + v; }, 0) / arr.length;
+  }
+
+  // 위도/경도 편차를 미터로 환산해 평균점 기준 퍼짐(표준편차 성분 합성) 계산
+  function spreadMeters(list, cLat, cLng) {
+    var mPerLat = 111320;
+    var mPerLng = 111320 * Math.cos(cLat * Math.PI / 180);
+    var sumSq = 0;
+    list.forEach(function (p) {
+      var dy = (p.lat - cLat) * mPerLat;
+      var dx = (p.lng - cLng) * mPerLng;
+      sumSq += dx * dx + dy * dy;
+    });
+    return Math.sqrt(sumSq / list.length);
+  }
+
+  function addSampleRow(idx, p, isValid) {
+    var tr = document.createElement("tr");
+    tr.innerHTML =
+      "<td>" + idx + "</td>" +
+      "<td class='mono'>" + p.lat.toFixed(7) + "</td>" +
+      "<td class='mono'>" + p.lng.toFixed(7) + "</td>" +
+      "<td>" + p.acc.toFixed(1) + "</td>" +
+      "<td class='" + (isValid ? "ok" : "bad") + "'>" + (isValid ? "사용" : "제외") + "</td>";
+    $("samples").querySelector("tbody").appendChild(tr);
+  }
+
+  function computeResult() {
+    if (!valid.length) { lastResult = null; $("resultCard").style.display = "none"; return; }
+    var lats = valid.map(function (p) { return p.lat; });
+    var lngs = valid.map(function (p) { return p.lng; });
+    var avgLat = mean(lats), avgLng = mean(lngs);
+    var medLat = median(lats), medLng = median(lngs);
+    var spread = spreadMeters(valid, avgLat, avgLng);
+    var avgAcc = mean(valid.map(function (p) { return p.acc; }));
+    lastResult = {
+      lat: avgLat, lng: avgLng,
+      medLat: medLat, medLng: medLng,
+      count: valid.length,
+      spread: spread,
+      avgAcc: avgAcc
+    };
+    $("resultText").innerHTML =
+      "유효 측정: <b>" + valid.length + "</b>회<br>" +
+      "평균 좌표: <span class='mono'>" + avgLat.toFixed(7) + ", " + avgLng.toFixed(7) + "</span><br>" +
+      "중앙값 좌표: <span class='mono'>" + medLat.toFixed(7) + ", " + medLng.toFixed(7) + "</span><br>" +
+      "평균 오차 반경: " + avgAcc.toFixed(1) + " m<br>" +
+      "측정값 퍼짐(평균점 기준): " + spread.toFixed(2) + " m";
+    $("resultCard").style.display = "block";
+  }
+
+  async function startMeasure() {
+    if (!("geolocation" in navigator)) { setStatus("이 브라우저는 위치 기능을 지원하지 않습니다."); return; }
+    var target = Math.max(1, parseInt($("count").value, 10) || 10);
+    var interval = Math.max(0, parseFloat($("interval").value) || 0) * 1000;
+    var maxAcc = parseFloat($("maxAcc").value) || 5;
+    var maxAttempts = target * 5; // 기준을 못 맞추는 환경에서 무한 반복 방지
+
+    running = true; stopRequested = false; valid = [];
+    $("samples").querySelector("tbody").innerHTML = "";
+    $("resultCard").style.display = "none";
+    $("startBtn").disabled = true; $("stopBtn").disabled = false;
+
+    var attempts = 0;
+    while (valid.length < target && attempts < maxAttempts && !stopRequested) {
+      attempts++;
+      setStatus("측정 중... 시도 " + attempts + " / 유효 " + valid.length + " / " + target);
+      try {
+        var pos = await getPosition();
+        var p = { lat: pos.coords.latitude, lng: pos.coords.longitude, acc: pos.coords.accuracy };
+        var ok = p.acc <= maxAcc;
+        if (ok) valid.push(p);
+        addSampleRow(attempts, p, ok);
+        computeResult();
+      } catch (e) {
+        setStatus("위치 오류: " + (e.message || e.code) + " (위치 권한과 HTTPS 주소를 확인하세요)");
+        if (e.code === 1) break; // 권한 거부
+      }
+      if (valid.length < target && !stopRequested) await sleep(interval);
+    }
+
+    running = false;
+    $("startBtn").disabled = false; $("stopBtn").disabled = true;
+    if (stopRequested) setStatus("중지됨. 유효 " + valid.length + "회.");
+    else if (valid.length < target) setStatus("시도 한도 도달. 오차 기준(" + maxAcc + "m)을 만족한 측정이 " + valid.length + "회뿐입니다.");
+    else setStatus("완료. 유효 " + valid.length + "회.");
+  }
+
+  function renderSaved() {
+    var tb = $("saved").querySelector("tbody");
+    tb.innerHTML = "";
+    saved.forEach(function (s, i) {
+      var tr = document.createElement("tr");
+      tr.innerHTML =
+        "<td>" + s.id + "</td>" +
+        "<td class='mono'>" + s.lat.toFixed(7) + "</td>" +
+        "<td class='mono'>" + s.lng.toFixed(7) + "</td>" +
+        "<td>" + s.count + "</td>" +
+        "<td>" + s.spread.toFixed(2) + "</td>" +
+        "<td></td>";
+      var b = document.createElement("button");
+      b.className = "danger"; b.textContent = "삭제";
+      b.addEventListener("click", function () {
+        saved.splice(i, 1); persistSaved(); renderSaved();
+      });
+      tr.lastChild.appendChild(b);
+      tb.appendChild(tr);
+    });
+  }
+
+  function saveCurrent() {
+    if (!lastResult) return;
+    var id = parseInt($("objId").value, 10) || 1;
+    var entry = {
+      id: id,
+      lat: lastResult.lat,
+      lng: lastResult.lng,
+      medLat: lastResult.medLat,
+      medLng: lastResult.medLng,
+      count: lastResult.count,
+      spread: lastResult.spread,
+      avgAcc: lastResult.avgAcc,
+      measuredAt: new Date().toISOString()
+    };
+    var idx = saved.findIndex(function (s) { return s.id === id; });
+    if (idx >= 0) saved[idx] = entry; else saved.push(entry);
+    saved.sort(function (a, b) { return a.id - b.id; });
+    persistSaved(); renderSaved();
+    setStatus("오브젝트 " + id + " 저장됨.");
+    $("objId").value = id + 1;
+  }
+
+  function savedJson() { return JSON.stringify(saved, null, 2); }
+
+  async function copyJson() {
+    try {
+      await navigator.clipboard.writeText(savedJson());
+      setStatus("JSON을 복사했습니다.");
+    } catch (e) {
+      setStatus("복사 실패. '내려받기'를 사용하세요.");
+    }
+  }
+
+  function downloadJson() {
+    var blob = new Blob([savedJson()], { type: "application/json" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url; a.download = "gps_objects.json";
+    document.body.appendChild(a); a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  }
+
+  $("startBtn").addEventListener("click", startMeasure);
+  $("stopBtn").addEventListener("click", function () { stopRequested = true; });
+  $("saveBtn").addEventListener("click", saveCurrent);
+  $("copyBtn").addEventListener("click", copyJson);
+  $("downloadBtn").addEventListener("click", downloadJson);
+
+  renderSaved();
+})();
+</script>
+</body>
+</html>
