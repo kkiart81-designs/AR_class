@@ -16,7 +16,9 @@
   </script>
 
   <style>
-    * { box-sizing: border-box; }
+    * {
+      box-sizing: border-box;
+    }
 
     body {
       margin: 0;
@@ -25,29 +27,40 @@
       font-family: sans-serif;
     }
 
-    /* LocAR 가 만드는 3D 캔버스의 z-index 가 999 이므로 화면 UI 는 그보다 크게 둡니다 */
+    /* z-index: LocAR 3D 캔버스가 999 이므로 화면 UI 는 그보다 크게 둡니다 */
     #status {
       position: fixed;
       top: 15px;
       left: 50%;
       transform: translateX(-50%);
       z-index: 2000;
-      display: none;
-      max-width: 94vw;
       padding: 10px 16px;
       color: white;
       background: #222c;
       border-radius: 20px;
       font-size: 13px;
-      text-align: center;
-      line-height: 1.5;
+      white-space: nowrap;
       pointer-events: none;
+    }
+
+    #startButton {
+      display: none;
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 2000;
+      padding: 16px 26px;
+      border: 0;
+      border-radius: 12px;
+      background: white;
+      font-size: 17px;
     }
 
     #soundButton {
       display: none;
       position: fixed;
-      top: 85px;
+      top: 60px;
       left: 50%;
       transform: translateX(-50%);
       z-index: 2000;
@@ -61,47 +74,39 @@
       touch-action: manipulation;
     }
 
-    #startScreen {
+    #controls {
       position: fixed;
-      inset: 0;
-      z-index: 3000;
-      background: #111;
-      color: #fff;
+      bottom: 25px;
+      left: 0;
+      right: 0;
+      z-index: 2000;
       display: flex;
-      flex-direction: column;
-      align-items: center;
       justify-content: center;
-      padding: 24px;
-      text-align: center;
-      line-height: 1.6;
+      gap: 12px;
     }
 
-    #startScreen h1 { font-size: 22px; margin: 0 0 10px; }
-    #startScreen p { font-size: 14px; color: #ccc; margin: 0 0 20px; }
-
-    #startButton {
-      padding: 16px 26px;
+    #controls button {
+      padding: 10px 16px;
       border: 0;
-      border-radius: 12px;
-      background: white;
-      font-size: 17px;
+      border-radius: 20px;
+      background: #000;
+      color: white;
+      font-size: 13px;
+      white-space: nowrap;
+      touch-action: manipulation;
     }
-    #startButton:disabled { opacity: .5; }
-
-    #errMsg { color: #fca5a5; font-size: 14px; margin-top: 16px; min-height: 20px; }
   </style>
 </head>
 
 <body>
 
-  <div id="status"></div>
+  <div id="status">AR 준비 중...</div>
+
+  <button id="startButton">카메라 시작</button>
   <button id="soundButton">소리 켜기</button>
 
-  <div id="startScreen">
-    <h1>공원 AR</h1>
-    <p>카메라, 위치, 방향 센서 권한을 허용해 주세요.<br>공원 안을 걸으며 주변을 둘러보세요.</p>
-    <button id="startButton">시작하기</button>
-    <div id="errMsg"></div>
+  <div id="controls">
+    <button id="reset">초기화</button>
   </div>
 
   <script type="module">
@@ -110,11 +115,9 @@
     import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
     import * as LocAR from "locar";
 
-    const statusEl = document.getElementById("status");
-    const soundButton = document.getElementById("soundButton");
-    const startScreen = document.getElementById("startScreen");
+    const status = document.getElementById("status");
     const startButton = document.getElementById("startButton");
-    const errMsg = document.getElementById("errMsg");
+    const soundButton = document.getElementById("soundButton");
 
 
     // ▼▼▼ 이 오브젝트의 위치: GPS 측정 페이지에서 구한 평균 위도(lat), 경도(lng)를 넣으세요 ▼▼▼
@@ -132,9 +135,9 @@
       eyeHeight: 1.4,       // 폰을 든 높이(m). 이만큼 아래를 "바닥"으로 가정
       lift: 0.8,            // 바닥에서 오브젝트를 띄우는 높이(m). 0 이면 바닥에 닿음
 
-      panelWidth: 1.0,      // 이미지/영상 패널 가로 길이(m)
-      panelGap: 0.1,        // 이미지와 영상 사이 간격(m)
-      panelOffset: 1.2,     // 모델 중심에서 패널까지 옆으로 떨어진 거리(m)
+      panelWidth: 1.0,      // 이미지/영상 가로 길이(m)
+      panelGap: 0.15,       // 영상과 이미지 사이 간격(m)
+      panelOffset: 1.2,     // 오브젝트(모델)와 같이 있을 때, 오브젝트 기준 우측으로 떨어지는 거리(m)
 
       loadRadius: 40,       // 이 거리(m) 안이면 glb/이미지 불러오기
       unloadRadius: 55,     // 이 거리(m) 밖이면 제거 (깜빡임 방지 여유)
@@ -150,6 +153,8 @@
     const active = new Map();   // id -> 화면에 올라간 오브젝트 정보
     let user = null;            // LocAR 가 채택한 위치
     let rawAccuracy = null;     // 필터 전 GPS 오차 (화면 표시용)
+    let started = false;
+    let starting = false;
 
     const gltfLoader = new GLTFLoader();
     const textureLoader = new THREE.TextureLoader();
@@ -190,31 +195,30 @@
       });
     }
 
+    // 상단 상태 표시 (한 줄)
     function renderStatus() {
       const parts = [];
 
       if (rawAccuracy === null) {
-        parts.push("GPS 신호를 찾는 중...");
+        parts.push("GPS 찾는 중...");
       } else {
-        let t = "GPS 오차 " + rawAccuracy.toFixed(1) + " m";
-        if (rawAccuracy > cfg.gpsMinAccuracy) t += " (기준 " + cfg.gpsMinAccuracy + " m 초과, 위치 갱신 안 됨)";
-        parts.push(t);
+        parts.push("GPS 오차 " + rawAccuracy.toFixed(1) + "m" +
+                   (rawAccuracy > cfg.gpsMinAccuracy ? " (기준 초과)" : ""));
       }
 
       let nearest = null;
       objects.forEach((o) => {
         if (o.d !== undefined && (!nearest || o.d < nearest.d)) nearest = o;
       });
-      if (nearest) parts.push("가까운 오브젝트 " + nearest.id + "번 · " + nearest.d.toFixed(1) + " m");
+      if (nearest) parts.push("오브젝트 " + nearest.d.toFixed(1) + "m");
 
       let missing = 0;
       active.forEach((e) => {
         if (e.fail.model || e.fail.image) missing++;
       });
-      parts.push("표시 " + active.size + "개 / 등록 " + objects.length + "개" +
-                 (missing ? " / 파일 없음 " + missing + "개" : ""));
+      parts.push("표시 " + active.size + "/" + objects.length + (missing ? " 파일 없음" : ""));
 
-      statusEl.innerHTML = parts.join("<br>");
+      status.textContent = parts.join(" · ");
     }
 
 
@@ -335,15 +339,18 @@
 
 
     // 오브젝트 (glb + 이미지 패널 + 영상 패널)
+    // 단독이면 지정 위치(x=0), 모델과 같이 있으면 모델 기준 우측(x=panelOffset)
+    // 높이는 가장 아랫면이 lift. 영상이 위, 이미지가 아래(2단)이고, 영상이 없으면 이미지가 그 자리에 옴
     function layoutPanels(e) {
       const base = e.o.lift;
+      const x = e.hasModel ? cfg.panelOffset : 0;
 
       if (e.imagePlane) {
-        e.imagePlane.position.set(cfg.panelOffset, base + e.imgH / 2, 0);
+        e.imagePlane.position.set(x, base + e.imgH / 2, 0);
       }
       if (e.videoPlane) {
         const below = e.imgH ? e.imgH + cfg.panelGap : 0;
-        e.videoPlane.position.set(cfg.panelOffset, base + below + e.videoH / 2, 0);
+        e.videoPlane.position.set(x, base + below + e.videoH / 2, 0);
       }
     }
 
@@ -360,6 +367,7 @@
         o, root, content, panels,
         imagePlane: null, imgH: 0,
         videoPlane: null, videoH: 0,
+        hasModel: false,                   // 모델이 불러와지면 true (영상/이미지를 우측으로 옮김)
         disposed: false,
         fail: { model: false, image: false, video: false }
       };
@@ -395,6 +403,10 @@
           fit.position.y = o.lift;
           fit.add(model);
           content.add(fit);
+
+          // 모델이 있으면 영상/이미지는 모델 기준 우측으로 이동
+          entry.hasModel = true;
+          layoutPanels(entry);
         },
         undefined,
         () => { entry.fail.model = true; }
@@ -459,7 +471,7 @@
     function setupObject() {
       const lat = num(OBJECT_LAT), lng = num(OBJECT_LNG);
       if (!isFinite(lat) || !isFinite(lng)) {
-        throw new Error("index.html 위쪽의 OBJECT_LAT, OBJECT_LNG 에 좌표를 넣어 주세요.");
+        throw new Error("index.html 위쪽의 OBJECT_LAT, OBJECT_LNG 에 좌표를 넣어 주세요");
       }
 
       objects = [{
@@ -471,26 +483,24 @@
     }
 
 
-    // 시작
-    async function start() {
-      startButton.disabled = true;
-      errMsg.textContent = "";
+    // 카메라 + GPS 시작
+    async function startAR() {
 
-      if (!("geolocation" in navigator)) {
-        errMsg.textContent = "이 브라우저는 위치 기능을 지원하지 않습니다.";
-        startButton.disabled = false;
-        return;
-      }
+      if (started || starting) return;
+
+      starting = true;
+
+      status.textContent = "카메라 권한 확인 중...";
+      startButton.style.display = "none";
 
       try {
+
+        if (!("geolocation" in navigator)) {
+          throw new Error("이 브라우저는 위치 기능을 지원하지 않습니다");
+        }
+
         setupObject();
-      } catch (e) {
-        errMsg.textContent = e.message || String(e);
-        startButton.disabled = false;
-        return;
-      }
 
-      try {
         app = new LocAR.App({
           cameraOptions: { hFov: 80, near: 0.1, far: 1000 },
           gpsOptions: {
@@ -524,8 +534,7 @@
         });
 
         locar.on("gpserror", (e) => {
-          statusEl.style.display = "block";
-          statusEl.textContent = "위치 오류: " + (e.message || e.code) + " (위치 권한을 확인하세요)";
+          status.textContent = "위치 오류: " + (e.message || e.code);
         });
 
         await locar.startGps();
@@ -537,18 +546,32 @@
           { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 }
         );
 
-        startScreen.style.display = "none";
-        statusEl.style.display = "block";
+        started = true;
+        starting = false;
+
         renderStatus();
 
-      } catch (e) {
-        console.error("AR 시작 오류:", e);
-        errMsg.textContent = "시작할 수 없습니다: " + ((e && (e.message || e.code)) || String(e));
-        startButton.disabled = false;
+      } catch (error) {
+
+        console.error("AR 시작 오류:", error);
+
+        starting = false;
+
+        status.textContent = (error && (error.message || error.code)) || "카메라를 시작할 수 없습니다";
+        startButton.style.display = "block";
+
       }
+
     }
 
-    startButton.addEventListener("click", start);
+    startAR();
+
+    // 실패했을 때 다시 시작 = 페이지를 처음부터 다시 엽니다
+    startButton.addEventListener("click", () => location.reload());
+
+
+    // 초기화: 카메라와 GPS 를 처음부터 다시 잡습니다 (새로고침과 같음)
+    document.getElementById("reset").addEventListener("click", () => location.reload());
 
   </script>
 </body>
